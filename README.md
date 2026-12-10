@@ -1,8 +1,10 @@
 # SmartSlope
 
+*Practice any putt on a single, repeatable green.*
+
 **A putting green that reshapes itself.** Three motorized actuators tilt the surface to create uphill, downhill and breaking putts. Waving your putter over the dispenser releases a ball, a load cell in the cup scores the putt, computer vision traces the ball's path, and a phone app controls the green and tracks your stats.
 
-Senior capstone project, ECE 453, University of Wisconsin–Madison (Fall 2026), Team 04.
+Senior capstone project by **SubPar Engineers** (Nick Mast, James Park, Mason Kren, Jackson Fields), ECE 453, University of Wisconsin–Madison, Fall 2026.
 
 <p align="center">
   <img src="docs/main.jpeg" width="32%" alt="Main carrier board">
@@ -11,6 +13,15 @@ Senior capstone project, ECE 453, University of Wisconsin–Madison (Fall 2026),
 </p>
 
 📄 [Project poster](docs/SmartSlope-Poster.pdf)
+
+## Features
+
+- **Dynamic surface control:** three under-mat actuators adjust the slope and contour of the green to simulate uphill, downhill and breaking putts.
+- **One wave, one ball:** waving the putter over the dispenser releases exactly one ball, with no buttons.
+- **Automatic scoring:** a weight sensor in the cup detects makes, and computer vision detects when a putt has ended.
+- **Embedded intelligence:** a PSoC 6 coordinates the actuators, ball and putt sensing, audio feedback and real-time stats on an onboard display.
+- **Computer vision and projection:** a phone camera tracks the ball, and its path is projected onto the green so you can see your last putt while planning the next.
+- **Mobile app control:** adjust the green and view your putting stats wirelessly from your phone.
 
 ## System overview
 
@@ -45,8 +56,41 @@ flowchart LR
 
 1. A putter wave is detected by the dispenser's IR proximity sensor, and the stepper releases exactly one ball.
 2. The dispenser notifies the main board over BLE. The actuators lock and the OLED shows "Ready".
-3. The load cell detects a made putt. Otherwise, the camera reports that the putt ended, and if no ball reaches the cup within 400 ms it counts as a miss.
+3. Computer vision tracks the ball and reports when the putt ends (the ball stops rolling or leaves the mat). The main board then checks the load cell: if it senses the ball, the putt is a make; otherwise it is a miss.
 4. The result is saved to the EEPROM, a sound plays, the actuators unlock, and the main board re-arms the dispenser over BLE.
+
+## Design highlights
+
+**Ball dispenser**
+- **IR proximity sensing:** an infrared proximity sensor gives reliable, contactless detection of the putter head.
+- **Two thresholds:** a wave only counts on "close, then away", so a lingering putter can't re-trigger the dispenser.
+- **Event-driven:** the sensor interrupts the microcontroller only when a threshold is crossed; it is never polled.
+- **Self-recovering:** the stepper driver sleeps between balls, and state timeouts reset the dispenser if the putter is left in place or the motor stalls.
+
+**Main carrier board**
+- **Integrated circuitry:** on-board circuits replaced plug-in modules, for fewer cables and a sturdier board.
+- **Noise-resistant cabling:** the cup sensor and display use a differential I2C link that resists motor noise.
+- **Persistent stats:** make/miss totals are stored in an EEPROM that keeps its data when unplugged.
+- **One I/O expander for all actuators:** a single expander drives all three motor drivers, saving microcontroller pins.
+- **Built-in safety:** the actuators are locked during a putt, and every move is time-limited.
+
+**Computer vision**
+- **Calibrated view:** the phone camera is calibrated once to a top-down view of the green, then the ball is tracked from the start zone and its path (time and position) is saved for replay.
+- **Ignores non-putts:** ball movement in the bottom third of the green is not registered, and the last putt's trace stays on the projector until the next putt.
+
+**Power**
+- **Efficient, then clean:** a buck converter handles the large 12 V → 5 V drop, and a linear regulator gives the logic a quiet 3.3 V rail.
+- **Protected rails:** voltage supervisors hold the PSoC 6 in reset if a rail fails, and a Schottky diode keeps a debugging laptop's USB supply from back-feeding the 5 V rail.
+
+## Engineering challenges
+
+| Challenge | Fix |
+| --- | --- |
+| **Power budget:** the motors draw a lot of current, especially when all three actuators move at once. | Sized the power board for the stepper and every actuator running together, so the electronics never run short. |
+| **Two power sources:** with the debugging laptop and the external supply both plugged in, the two fought each other. | A diode on the microcontroller's 5 V input lets power flow one way, so the laptop can't push power back. |
+| **Display link:** the OLED cable didn't work even though its voltages looked right. | Both pull-ups were on the data line, leaving the clock floating, and a missing bias network left both wires at 2.5 V. We fixed both. |
+| **System integration:** the dispenser and phone app run independently, so the main board has to relay messages between them reliably. | Every part resets cleanly at the start and end of each putt, so nothing carries over. |
+| **Current limiting:** the actuators drew enough current to trip the motor drivers' over-current protection. | Implemented software PWM with a soft-start ramp to limit the current delivered to each actuator. |
 
 ## PCB layouts
 
@@ -71,9 +115,7 @@ flowchart LR
 | [`firmware/ball-dispenser`](firmware/ball-dispenser) | FreeRTOS firmware for the ball dispenser |
 | [`mobile-app`](mobile-app) | Flutter iPhone app: actuator control, stats, putt replay |
 | [`computer-vision`](computer-vision) | OpenCV putt tracker and projector mode |
-| [`hardware/main-carrier-board`](hardware/main-carrier-board) | Altium schematics for the integrated main carrier board |
-| [`hardware/power-board`](hardware/power-board) | Altium schematics for the 12 V / 5 V / 3.3 V power board |
-| [`hardware/schematics-pdf`](hardware/schematics-pdf) | PDF schematics, including my motion sensor board |
+| [`hardware/schematics-pdf`](hardware/schematics-pdf) | PDF schematics for the main carrier board and my motion sensor board |
 | [`docs`](docs) | Poster, photos and PCB layout images |
 
 ## My contributions (James Park)
@@ -84,7 +126,7 @@ flowchart LR
 - **Calibration and testing:** calibrated the load cell to detect a single ball and tuned the stepper to dispense one ball per wave; brought up each peripheral with CLI commands and verified I2C/SPI traffic with oscilloscope protocol decoding.
 - **Phone app:** added a putt prediction simulation based on the actuator heights.
 
-## Team
+## Team: SubPar Engineers
 
 | Member | Contributions |
 | --- | --- |
