@@ -1,5 +1,7 @@
 # SmartSlope: Practice any putt on a single, repeatable green
 
+A putting green that reshapes itself. Three motorized actuators tilt the surface to create uphill, downhill, and breaking putts. Waving your putter over the dispenser releases a ball; a load cell in the cup scores the putt; computer vision traces the ball's path; and a phone app controls the green and tracks your stats.
+
 Senior capstone project by **SubPar Engineers** (Nick Mast, James Park, Mason Kren, Jackson Fields), ECE 453, University of Wisconsin–Madison, Fall 2026.
 
 🏆 **Winner of Best ECE 453 Capstone Project (Fall 2026), University of Wisconsin–Madison**
