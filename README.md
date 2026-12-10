@@ -1,20 +1,8 @@
-# SmartSlope
-
-*Practice any putt on a single, repeatable green.*
-
-🏆 **Winner of Best ECE 453 Capstone Project (Fall 2026), University of Wisconsin–Madison**
-
-**A putting green that reshapes itself.** Three motorized actuators tilt the surface to create uphill, downhill and breaking putts. Waving your putter over the dispenser releases a ball, a load cell in the cup scores the putt, computer vision traces the ball's path, and a phone app controls the green and tracks your stats.
+# SmartSlope: Practice any putt on a single, repeatable green
 
 Senior capstone project by **SubPar Engineers** (Nick Mast, James Park, Mason Kren, Jackson Fields), ECE 453, University of Wisconsin–Madison, Fall 2026.
 
-<p align="center">
-  <img src="docs/main.jpeg" width="32%" alt="Main carrier board">
-  <img src="docs/dispenser.jpeg" width="32%" alt="Ball dispenser">
-  <img src="docs/power.jpeg" width="32%" alt="Power board">
-</p>
-
-📄 [Project poster](docs/SmartSlope-Poster.pdf)
+🏆 **Winner of Best ECE 453 Capstone Project (Fall 2026), University of Wisconsin–Madison**
 
 ## Features
 
@@ -24,6 +12,14 @@ Senior capstone project by **SubPar Engineers** (Nick Mast, James Park, Mason Kr
 - **Embedded intelligence:** a PSoC 6 coordinates the actuators, ball and putt sensing, audio feedback and real-time stats on an onboard display.
 - **Computer vision and projection:** a phone camera tracks the ball, and its path is projected onto the green so you can see your last putt while planning the next.
 - **Mobile app control:** adjust the green and view your putting stats wirelessly from your phone.
+
+<p align="center">
+  <img src="docs/main.jpeg" width="32%" alt="Main carrier board">
+  <img src="docs/dispenser.jpeg" width="32%" alt="Ball dispenser">
+  <img src="docs/power.jpeg" width="32%" alt="Power board">
+</p>
+
+📄 [Project poster](docs/SmartSlope-Poster.pdf)
 
 ## System overview
 
