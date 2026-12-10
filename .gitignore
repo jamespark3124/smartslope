@@ -1,0 +1,27 @@
+# ModusToolbox
+build/
+libs/
+GeneratedSource/
+.cache/
+.ninja_log
+.mtbqueryapi
+# Flutter
+.dart_tool/
+mobile-app/build/
+.flutter-plugins*
+ios/Pods/
+**/ios/Flutter/Generated.xcconfig
+**/ios/Flutter/flutter_export_environment.sh
+**/ios/Flutter/ephemeral/
+# Python
+.venv/
+__pycache__/
+# Altium
+History/
+__Previews/
+Project Logs*/
+Project Outputs*/
+# OS / editors
+.DS_Store
+.vscode/
+.idea/
