@@ -1,0 +1,10 @@
+analyzer:
+  exclude:
+    - build/**
+    - web/**
+    - ios/**
+include: package:flutter_lints/flutter.yaml
+
+linter:
+  rules:
+    # Add project-specific lint overrides here when needed.

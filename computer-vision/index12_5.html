@@ -1,0 +1,232 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Putt Tracker</title>
+<style>
+:root{--bg:#f4f5f2;--fg:#1c2420;--card:#fff;--ac:#1f7a4d;--mut:#667;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media(prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#121715;--fg:#e8eeea;--card:#1c2421;--ac:#4cc38a;--mut:#9aa6a0}}
+:root[data-theme="dark"]{--bg:#121715;--fg:#e8eeea;--card:#1c2421;--ac:#4cc38a;--mut:#9aa6a0}
+html{scroll-padding-top:env(safe-area-inset-top,0px)}
+body{margin:0;background:var(--bg);color:var(--fg);font:15px system-ui,sans-serif}
+main{padding:6px 10px;max-width:760px;margin:auto;box-sizing:border-box;display:flex;flex-direction:column;overflow:hidden;
+ height:calc(100vh - env(safe-area-inset-top,0px) - env(safe-area-inset-bottom,0px));height:calc(100dvh - env(safe-area-inset-top,0px) - env(safe-area-inset-bottom,0px))}
+html,body{overflow:hidden}
+nav,.row{display:flex;gap:6px;flex-wrap:wrap;margin:6px 0}
+button,select,input{font:inherit;padding:8px 12px;border-radius:8px;border:1px solid var(--mut);background:var(--card);color:var(--fg)}
+button.on{background:var(--ac);color:#fff;border-color:var(--ac)}
+canvas#view{flex:1 1 0;min-height:0;width:100%;object-fit:contain;background:#000;border-radius:8px;touch-action:none}
+input[type=checkbox]{appearance:none;-webkit-appearance:none;width:42px;height:24px;padding:0;border-radius:12px;position:relative;vertical-align:middle;background:var(--mut);border:0}
+input[type=checkbox]::after{content:"";position:absolute;top:2px;left:2px;width:20px;height:20px;border-radius:50%;background:#fff;transition:left .15s}
+input[type=checkbox]:checked{background:var(--ac)}input[type=checkbox]:checked::after{left:20px}
+nav,.row{margin:3px 0}#hint{margin:3px 0}
+.sheet{position:fixed;left:10px;right:10px;bottom:calc(env(safe-area-inset-bottom,0px) + 10px);z-index:4;background:var(--card);border:1px solid var(--mut);border-radius:12px;padding:10px;box-sizing:border-box;max-width:740px;margin:auto}
+.sheet>label{display:flex;align-items:center;justify-content:space-between;gap:10px;margin:6px 0}
+input[type=range]{flex:1;padding:0;border:0}#out{height:40vh}#wsmsg{align-self:center;color:var(--mut)}
+#hint,#status{color:var(--mut);margin:6px 0}
+textarea{width:100%;height:120px;box-sizing:border-box}
+#pj{position:fixed;inset:0;width:100%;height:100%;background:#000;z-index:5;display:none;touch-action:none}
+#pjbar{position:fixed;top:env(safe-area-inset-top,0px);right:8px;z-index:6;display:none;gap:6px;opacity:.6}
+[hidden]{display:none!important}
+</style></head><body>
+<main>
+<nav><button data-m="setup" class="on">Setup</button><button data-m="run">Run</button><button data-m="proj">Projector</button></nav>
+<video id="vid" playsinline muted hidden></video>
+<div id="setup"><div class="row"><button id="cam">Start camera</button><button id="reset">Reset calibration</button></div>
+<div id="hint"></div></div>
+<div id="run" hidden>
+<div class="row"><button id="sim">Simulate make</button><button id="data">Show data</button><button id="clear">Clear putts</button><button id="settings">Settings</button></div>
+<div id="panel" class="sheet" hidden>
+<label>Tracer overlay <input type="checkbox" id="ov"></label>
+<label>View <select id="stage"><option value="cand">Candidates + trail</option><option value="top">Top-down</option><option value="mask">Mask</option><option value="cam">Camera</option></select></label>
+<label>Brightness margin <input id="mg" type="range" min="1.05" max="1.8" step=".05" value="1.3"></label>
+<label>Color strictness <input id="wh" type="range" min=".2" max=".9" step=".05" value=".55"></label>
+<div class="row"><input id="ws" placeholder="ws://board-ip:81 (optional)" size="20"><button id="wsb">Connect</button><span id="wsmsg"></span></div>
+<div class="row"><button id="close">Close</button></div>
+</div>
+<textarea id="out" class="sheet" hidden readonly></textarea>
+</div>
+<canvas id="view"></canvas>
+</main>
+<canvas id="pj"></canvas>
+<div id="pjbar"><button id="align">Align</button><button id="exit">Exit</button></div>
+<script>
+const $=s=>document.querySelector(s);
+const PPF=60,W=4*PPF,H=8*PPF,BR=0.07*PPF,CUPR=0.177*PPF,N=W*H;
+const CFG={floor:110,mg:1.3,wh:.55,h0:55,h1:105,rest:.6,stop:.75,lost:1.2,armedTO:10,move:.15*PPF,show:6,wait:3};
+const MINA=Math.PI*(BR*.5)**2,MAXA=Math.PI*(BR*1.8)**2*1.7;
+const ZONE_Y=H*2/3; // a putt only counts (and its line is only drawn) once it leaves the bottom third
+const ARM={x0:W/3,x1:2*W/3,y0:H*2/3};  // balls are only searched for / armed in this bottom-middle box (1/3 width x 1/3 height)
+const REG_MARGIN=.2*PPF; // must clear the line by this much, so jitter at the boundary can't register a putt
+const CORN=[[0,0],[W,0],[W,H],[0,H]];
+const store={get(k,d){try{const v=localStorage.getItem(k);return v?JSON.parse(v):d}catch(e){return d}},
+ set(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}}};
+let cal=store.get('pt.cal',null),projQuad=store.get('pt.proj',null),putts=store.get('pt.putts',[]);
+let Hm=null,mode='setup',pts=[],align=false,boardRes=null,board=null,camErr='',looping=false,lastVT=-1,drag=-1;
+
+// ---- geometry
+function homog(s,d){const A=[],b=[];
+ for(let i=0;i<4;i++){const[x,y]=s[i],[u,v]=d[i];
+  A.push([x,y,1,0,0,0,-u*x,-u*y]);b.push(u);A.push([0,0,0,x,y,1,-v*x,-v*y]);b.push(v)}
+ for(let i=0;i<8;i++){let p=i;for(let r=i+1;r<8;r++)if(Math.abs(A[r][i])>Math.abs(A[p][i]))p=r;
+  [A[i],A[p]]=[A[p],A[i]];[b[i],b[p]]=[b[p],b[i]];
+  for(let r=i+1;r<8;r++){const f=A[r][i]/A[i][i];for(let c=i;c<8;c++)A[r][c]-=f*A[i][c];b[r]-=f*b[i]}}
+ const h=Array(8);for(let i=7;i>=0;i--){let s2=b[i];for(let c=i+1;c<8;c++)s2-=A[i][c]*h[c];h[i]=s2/A[i][i]}
+ return[...h,1]}
+const ap=(h,x,y)=>{const w=h[6]*x+h[7]*y+1;return[(h[0]*x+h[1]*y+h[2])/w,(h[3]*x+h[4]*y+h[5])/w]};
+function setCal(c){cal=c;Hm=c?homog(CORN,c.corners):null;store.set('pt.cal',c)}
+if(cal)setCal(cal);
+
+// ---- camera + warp + detection
+const vid=$('#vid'),cam=document.createElement('canvas'),cx=cam.getContext('2d',{willReadFrequently:true});
+const topC=document.createElement('canvas');topC.width=W;topC.height=H;const tcx=topC.getContext('2d');
+const topImg=tcx.createImageData(W,H),maskImg=tcx.createImageData(W,H);
+const mask=new Uint8Array(N),lab=new Uint8Array(N),stack=new Int32Array(N);
+const HH=new Uint16Array(N),VV=new Uint8Array(N),SS=new Uint8Array(N),cs=new Float32Array(180),ss=new Float32Array(180),cn=new Float32Array(180),
+ bgV=new Float32Array(180).fill(150),bgS=new Float32Array(180).fill(150);
+// Warp a window of the top-down grid; adaptive thresholds use per-cell (40px) background brightness/saturation,
+// so uneven lighting (e.g. one side of the green) doesn't break detection. full=true refreshes the background.
+function warp(x0,y0,x1,y1,full){const d=cx.getImageData(0,0,cam.width,cam.height).data,fw=cam.width,fh=cam.height,h=Hm,o=topImg.data;
+ if(full){cs.fill(0);ss.fill(0);cn.fill(0)}
+ for(let y=y0;y<y1;y++)for(let x=x0;x<x1;x++){const w=h[6]*x+h[7]*y+1,u=((h[0]*x+h[1]*y+h[2])/w)|0,v=((h[3]*x+h[4]*y+h[5])/w)|0,i=y*W+x;
+  if(u<0||v<0||u>=fw||v>=fh){VV[i]=SS[i]=HH[i]=0;o[i*4]=o[i*4+1]=o[i*4+2]=0;o[i*4+3]=255;continue}
+  const p=(v*fw+u)*4,r=d[p],g=d[p+1],b=d[p+2],mx=Math.max(r,g,b),mn=Math.min(r,g,b),sa=mx?(mx-mn)*255/mx:0;
+  const dl=mx-mn;let hu=0;if(dl)hu=mx===g?60*(2+(b-r)/dl):mx===r?60*(((g-b)/dl+6)%6):60*(4+(r-g)/dl);
+  VV[i]=mx;SS[i]=sa;HH[i]=hu;o[i*4]=r;o[i*4+1]=g;o[i*4+2]=b;o[i*4+3]=255;
+  if(full){const c=((y/40)|0)*12+((x/40)|0);cs[c]+=mx;ss[c]+=sa;cn[c]++}}
+ if(full)for(let c=0;c<180;c++)if(cn[c]>50){bgV[c]=cs[c]/cn[c];bgS[c]=ss[c]/cn[c]}
+ for(let y=y0;y<y1;y++){const row=((y/40)|0)*12;for(let x=x0;x<x1;x++){const i=y*W+x,c=row+((x/40)|0);
+  mask[i]=(VV[i]>=Math.max(CFG.floor,Math.min(235,CFG.mg*bgV[c]))&&SS[i]>=CFG.wh*240&&HH[i]>=CFG.h0&&HH[i]<=CFG.h1)?1:0}}}
+function blobs(x0,y0,x1,y1){lab.fill(0);const out=[];
+ for(let yy=y0;yy<y1;yy++)for(let xx=x0;xx<x1;xx++){const i=yy*W+xx;if(!mask[i]||lab[i])continue;let sp=0,a=0,sx=0,sy=0,bx0=W,bx1=0,by0=H,by1=0;stack[sp++]=i;lab[i]=1;
+  while(sp){const j=stack[--sp],x=j%W,y=(j/W)|0;a++;sx+=x;sy+=y;if(x<bx0)bx0=x;if(x>bx1)bx1=x;if(y<by0)by0=y;if(y>by1)by1=y;
+   if(x>x0&&mask[j-1]&&!lab[j-1]){lab[j-1]=1;stack[sp++]=j-1}if(x<x1-1&&mask[j+1]&&!lab[j+1]){lab[j+1]=1;stack[sp++]=j+1}
+   if(y>y0&&mask[j-W]&&!lab[j-W]){lab[j-W]=1;stack[sp++]=j-W}if(y<y1-1&&mask[j+W]&&!lab[j+W]){lab[j+W]=1;stack[sp++]=j+W}}
+  if(a>=MINA*.3)out.push({a,x:sx/a,y:sy/a,x0:bx0,x1:bx1,y0:by0,y1:by1,s:''})}
+ return out}
+// o.rel: tolerate motion-blur streaks | o.zone: only the start zone | o.excl: resting balls to ignore
+function pick(bl,ref,gate,o={}){let best=null,bs=-1e9;const maxA=o.rel?MAXA*3:MAXA,minAsp=o.rel?.12:.35,minFill=o.rel?.3:.55;
+ for(const b of bl){const w=b.x1-b.x0+1,h=b.y1-b.y0+1,asp=Math.min(w,h)/Math.max(w,h),fill=b.a/(Math.PI/4*w*h);
+  if(b.a<MINA||b.a>maxA){b.s='size';continue}if(asp<minAsp||fill<minFill){b.s='shape';continue}
+  if(o.excl&&o.excl.some(p=>Math.hypot(b.x-p[0],b.y-p[1])<2.5*BR)){b.s='parked';continue}
+  if(o.zone&&(b.y<ARM.y0||b.x<ARM.x0||b.x>ARM.x1)){b.s='zone';continue}
+  let sc=fill;if(ref){const d=Math.hypot(b.x-ref[0],b.y-ref[1]);if(d>gate){b.s='gate';continue}sc=-d}
+  b.s='ok';if(sc>bs){bs=sc;best=b}}
+ if(best)best.s='pick';return best&&[best.x,best.y]}
+
+// ---- tracker (alpha-beta filter + putt state machine)
+const T={state:'IDLE',bl:[],last:null,parked:[],miss:0};
+const rest=(p,t)=>{if(!T.anchor||Math.hypot(p[0]-T.anchor[0],p[1]-T.anchor[1])>3){T.anchor=p;T.since=t}};
+const restT=t=>T.since==null?0:t-T.since;
+function resetT(keep){Object.assign(T,{state:'IDLE',parked:[],miss:0,pos:null,start:null,putt:keep?T.putt:null,prev:keep?T.prev:null,res:null,anchor:null,since:null,lostAt:null})}
+resetT();
+// vision decides only that the putt ENDED; the main board's load cell decides make/miss
+function sendBoard(o){try{if(board&&board.readyState===1)board.send(JSON.stringify(o))}catch(e){}}
+function onBoard(ev){let s=String(ev.data).toLowerCase(),m=null;
+ try{const j=JSON.parse(ev.data);if(typeof j.made==='boolean')m=j.made;else s=JSON.stringify(j).toLowerCase()}catch(e){}
+ if(m===null)m=/miss/.test(s)?false:/make|made/.test(s)?true:null;if(m!==null)boardRes=m}
+// A putt whose whole path stays in the bottom-third start zone is not a shot: no line, no board message, not saved
+const inZoneOnly=p=>p.pts.every(q=>q[2]>=ZONE_Y-REG_MARGIN);
+const shownPutt=()=>T.putt&&!inZoneOnly(T.putt)?T.putt:T.prev;
+function endPutt(t,reason){if(inZoneOnly(T.putt)){T.putt=T.prev;resetT(1);return}
+ T.reason=reason;T.state='WAIT';T.waitAt=t;sendBoard({event:'putt_ended',reason,ts:Date.now()})}
+function finish(t,res){if(res==='made')T.putt.pts.push([t,cal.cup[0],cal.cup[1]]);
+ T.res=res;const t0=T.putt.t0;
+ putts.push({when:new Date().toISOString(),result:res,reason:T.reason,units:'feet, origin top-left of green',
+  path:T.putt.pts.map(p=>({t:+(p[0]-t0).toFixed(3),x:+(p[1]/PPF).toFixed(3),y:+(p[2]/PPF).toFixed(3)}))});
+ putts=putts.slice(-50);store.set('pt.putts',putts);T.state='SHOW';T.until=t+CFG.show}
+function track(t){const dt=T.last?Math.max(t-T.last,.001):1/30;T.last=t;
+ const k=T.kf;let px,py,gate,x0=0,y0=0,x1=W,y1=H,full=true;
+ if(T.state==='TRACK'){ // fast path: only process a window around the predicted ball position
+  px=k.x+k.vx*dt;py=k.y+k.vy*dt;gate=Math.min((.8*PPF+3*Math.hypot(k.vx,k.vy)*dt)*(1+.5*T.miss),2*PPF);T.gate=[px,py,gate];
+  const r=gate+30;x0=Math.max(0,(px-r)|0);x1=Math.min(W,(px+r)|0);y0=Math.max(0,(py-r)|0);y1=Math.min(H,(py+r)|0);full=false;
+  if(x1<=x0||y1<=y0){endPutt(t,'off_mat');return}}
+ warp(x0,y0,x1,y1,full);
+ if(T.state==='SHOW'){if(t>=T.until)resetT(1);return}
+ if(T.state==='WAIT'){if(boardRes!==null)finish(t,boardRes?'made':'missed');else if(t-T.waitAt>CFG.wait)finish(t,'missed');return}
+ const bl=T.bl=blobs(x0,y0,x1,y1);
+ if(T.state==='IDLE'){let d=T.anchor&&pick(bl,T.anchor,3,{zone:true});if(!d)d=pick(bl,null,0,{zone:true});
+  if(!d){T.anchor=T.since=null;T.pos=null;return}
+  T.pos=d;rest(d,t);
+  if(restT(t)>=CFG.rest){T.start=T.anchor;T.kf={x:T.start[0],y:T.start[1],vx:0,vy:0};
+   // remember every other resting ball (past putts, staged balls) so they are never tracked
+   T.parked=bl.filter(b=>b.s&&b.s!=='size'&&b.s!=='shape'&&Math.hypot(b.x-T.start[0],b.y-T.start[1])>2*BR).map(b=>[b.x,b.y]);
+   T.state='ARMED';T.seen=t}return}
+ if(T.state==='ARMED'){const o={excl:T.parked,rel:true};
+  if(pick(bl,T.start,CFG.move,o)){T.seen=t;return}          // ball still on its start spot
+  const d=pick(bl,T.start,Math.min(2.5*PPF,.5*PPF+12*PPF*dt),o);  // launched ball must appear close to its start spot                        // ball has left: find it
+  if(!d){if(t-T.seen>CFG.armedTO)resetT(1);return}
+  k.vx=(d[0]-k.x)/dt;k.vy=(d[1]-k.y)/dt;k.x=d[0];k.y=d[1];
+  T.prev=T.putt;T.putt={t0:t,pts:[[t-dt,T.start[0],T.start[1]],[t,d[0],d[1]]]};T.pos=d;T.anchor=T.since=null;rest(d,t);T.lostAt=null;T.miss=0;boardRes=null;T.state='TRACK';return}
+ const d=pick(bl,[px,py],gate,{excl:T.parked,rel:true});
+ if(!d){k.x=px;k.y=py;T.miss++;const e=2*BR;if(px<e||px>W-e||py<e||py>H-e){endPutt(t,'off_mat');return}if(T.lostAt==null)T.lostAt=t;else if(t-T.lostAt>CFG.lost)endPutt(t,'lost');return}
+ T.miss=0;T.lostAt=null;const rx=d[0]-px,ry=d[1]-py;k.x=px+.8*rx;k.y=py+.8*ry;k.vx+=.4*rx/dt;k.vy+=.4*ry/dt;
+ T.pos=[k.x,k.y];T.putt.pts.push([t,k.x,k.y]);rest(T.pos,t);if(restT(t)>=CFG.stop)endPutt(t,'stopped')}
+
+// ---- drawing
+const view=$('#view'),vx=view.getContext('2d'),pj=$('#pj'),pjx=pj.getContext('2d');
+function trail(g,f,lw){const sp=shownPutt(),p=sp?sp.pts:[];g.lineWidth=lw;g.lineCap='round';
+ for(let i=1;i<p.length;i++){const a=f(p[i-1][1],p[i-1][2]),b=f(p[i][1],p[i][2]);
+  g.strokeStyle=`hsl(${180+120*i/p.length},100%,60%)`;g.beginPath();g.moveTo(a[0],a[1]);g.lineTo(b[0],b[1]);g.stroke()}}
+function ring(g,f,r){g.strokeStyle='#ffd54a';g.lineWidth=3;g.beginPath();
+ for(let i=0;i<=32;i++){const a=i/32*6.2832,q=f(cal.cup[0]+r*Math.cos(a),cal.cup[1]+r*Math.sin(a));i?g.lineTo(q[0],q[1]):g.moveTo(q[0],q[1])}g.stroke()}
+const MSG={made:'PUTT MADE!',missed:'MISS'};
+function size(c,w,h){if(c.width!==w||c.height!==h){c.width=w;c.height=h}}
+function drawView(){const s=mode==='setup'?(!cal?'cam':'top'):$('#stage').value,ov=$('#ov').checked;
+ if(s==='cam'){size(view,cam.width||640,cam.height||360);vx.drawImage(cam,0,0);vx.fillStyle='#f33';
+  const P=cal?cal.corners:pts;P.forEach(p=>{vx.beginPath();vx.arc(p[0],p[1],8,0,6.3);vx.fill()});
+  if(cal){vx.strokeStyle='#ff0';vx.lineWidth=3;vx.beginPath();P.forEach((p,i)=>i?vx.lineTo(...p):vx.moveTo(...p));vx.closePath();vx.stroke()}return}
+ size(view,W,H);if(!Hm){vx.clearRect(0,0,W,H);return}
+ if(s==='mask'){const o=maskImg.data;for(let i=0;i<N;i++){const v=mask[i]*255;o[i*4]=o[i*4+1]=o[i*4+2]=v;o[i*4+3]=255}tcx.putImageData(maskImg,0,0)}
+ else tcx.putImageData(topImg,0,0);
+ vx.drawImage(topC,0,0);if(ov||mode==='setup'){vx.strokeStyle='#8af';vx.lineWidth=1;vx.setLineDash([6,6]);vx.beginPath();vx.moveTo(0,ZONE_Y);vx.lineTo(W,ZONE_Y);vx.rect(ARM.x0,ARM.y0,ARM.x1-ARM.x0,H-ARM.y0);vx.stroke();vx.setLineDash([])}
+ if(cal.cup){ring(vx,(x,y)=>[x,y],CUPR);trail(vx,(x,y)=>[x,y],3)}
+ if(s==='cand'&&ov){vx.font='12px sans-serif';for(const b of T.bl){if(!b.s)continue;vx.strokeStyle=b.s==='pick'?'#0f0':b.s==='ok'?'#ff0':'#f44';vx.lineWidth=2;
+  vx.strokeRect(b.x0-2,b.y0-2,b.x1-b.x0+5,b.y1-b.y0+5);vx.fillStyle=vx.strokeStyle;vx.fillText(b.s,b.x1+4,b.y0)}
+  if(T.state==='TRACK'&&T.gate){vx.strokeStyle='#0ff';vx.lineWidth=1;vx.beginPath();vx.arc(T.gate[0],T.gate[1],T.gate[2],0,6.3);vx.stroke()}}}
+function defQuad(w,h){const s=Math.min(w/W,h/H)*.9,ox=(w-W*s)/2,oy=(h-H*s)/2;return[[ox,oy],[ox+W*s,oy],[ox+W*s,oy+H*s],[ox,oy+H*s]]}
+function drawProj(){size(pj,innerWidth,innerHeight);pjx.fillStyle='#000';pjx.fillRect(0,0,pj.width,pj.height);
+ if(!projQuad)projQuad=defQuad(pj.width,pj.height);
+ if(cal&&cal.cup){const Hp=homog(CORN,projQuad),f=(x,y)=>ap(Hp,x,y);ring(pjx,f,CUPR+3);trail(pjx,f,8);
+  if(T.state==='SHOW'){const c=f(W/2,H/2);pjx.fillStyle='#ffd54a';pjx.font='bold 56px system-ui';pjx.textAlign='center';pjx.fillText(MSG[T.res],c[0],c[1])}}
+ if(align){pjx.strokeStyle='#0ff';pjx.lineWidth=3;pjx.beginPath();projQuad.forEach((p,i)=>i?pjx.lineTo(...p):pjx.moveTo(...p));pjx.closePath();pjx.stroke();
+  pjx.fillStyle='#f33';projQuad.forEach(p=>{pjx.beginPath();pjx.arc(p[0],p[1],16,0,6.3);pjx.fill()})}}
+
+// ---- main loop + UI
+function loop(){requestAnimationFrame(loop);if(vid.currentTime===lastVT)return;lastVT=vid.currentTime;
+ cx.drawImage(vid,0,0);if(Hm){CFG.mg=+$('#mg').value;CFG.wh=+$('#wh').value;if(cal.cup)track(performance.now()/1000);else warp(0,0,W,H,true)}
+ mode==='proj'?drawProj():drawView();
+}
+async function startCam(){try{if(vid.srcObject)vid.srcObject.getTracks().forEach(t=>t.stop());
+ const s=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'},width:{ideal:1280},height:{ideal:720},frameRate:{ideal:60}},audio:false});
+ vid.srcObject=s;await vid.play();cam.width=vid.videoWidth;cam.height=vid.videoHeight;camErr='';store.set('pt.cam',true);
+ try{await navigator.wakeLock.request('screen')}catch(e){}
+ if(!looping){looping=true;requestAnimationFrame(loop)}}
+ catch(e){camErr='Camera unavailable: '+e.message+'. In the app, the WebView must grant camera permission.'}}
+$('#cam').onclick=startCam;
+// returning to this page (or the app) restarts the camera without another tap once it has been allowed
+document.addEventListener('visibilitychange',()=>{if(!document.hidden&&store.get('pt.cam',false)&&!(vid.srcObject&&vid.srcObject.active))startCam()});
+if(store.get('pt.cam',false))startCam();
+$('#reset').onclick=()=>{pts=[];setCal(null);resetT()};
+function hint(){if(camErr){$('#hint').textContent=camErr;return}$('#hint').textContent=!cal?`Tap the green’s corners in order: top-left, top-right, bottom-right, bottom-left (${pts.length}/4)`:!cal.cup?'Tap the center of the cup in the top-down view':'Calibrated. Start balls in the bottom third (dashed line) of the top-down view.'}
+setInterval(hint,300);
+view.onpointerdown=e=>{if(mode!=='setup')return;const r=view.getBoundingClientRect(),k=Math.min(r.width/view.width,r.height/view.height),x=(e.clientX-r.left-(r.width-view.width*k)/2)/k,y=(e.clientY-r.top-(r.height-view.height*k)/2)/k;
+ if(!cal){pts.push([x,y]);if(pts.length===4)setCal({corners:pts.slice(),cup:null})}else if(!cal.cup){cal.cup=[x,y];setCal(cal)}};
+document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>{mode=b.dataset.m;
+ document.querySelectorAll('nav button').forEach(x=>x.classList.toggle('on',x===b));
+ $('#setup').hidden=mode!=='setup';$('#run').hidden=mode!=='run';
+ pj.style.display=$('#pjbar').style.display=mode==='proj'?'block':'none';$('#pjbar').style.display=mode==='proj'?'flex':'none'});
+$('#exit').onclick=()=>document.querySelector('[data-m=run]').click();
+$('#align').onclick=e=>{align=!align;e.target.classList.toggle('on',align)};
+pj.onpointerdown=e=>{if(!align)return;let bd=60;drag=-1;projQuad.forEach((p,i)=>{const d=Math.hypot(p[0]-e.clientX,p[1]-e.clientY);if(d<bd){bd=d;drag=i}})};
+pj.onpointermove=e=>{if(drag>=0)projQuad[drag]=[e.clientX,e.clientY]};
+pj.onpointerup=()=>{if(drag>=0)store.set('pt.proj',projQuad);drag=-1};
+$('#sim').onclick=()=>{boardRes=true};
+$('#clear').onclick=()=>{putts=[];store.set('pt.putts',putts)};
+$('#data').onclick=()=>{$('#panel').hidden=true;const o=$('#out');o.hidden=!o.hidden;o.value=JSON.stringify(putts,null,1)};
+$('#wsb').onclick=()=>{const m=$('#wsmsg');try{if(board)board.close();board=new WebSocket($('#ws').value);
+ board.onopen=()=>{m.textContent='Connected';store.set('pt.ws',$('#ws').value)};board.onmessage=onBoard;
+ board.onclose=()=>{m.textContent='Disconnected'};board.onerror=()=>{m.textContent='Connection failed'}}catch(e){m.textContent='Connection failed'}};
+{const sv=store.get('pt.ws','');if(sv){$('#ws').value=sv;$('#wsb').click()}}   // reconnect to the board automatically
+$('#settings').onclick=()=>{$('#out').hidden=true;$('#panel').hidden=!$('#panel').hidden};
+$('#close').onclick=()=>{$('#panel').hidden=true};
+</script></body></html>
