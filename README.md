@@ -6,6 +6,16 @@ Senior capstone project by **SubPar Engineers** (Nick Mast, James Park, Mason Kr
 
 🏆 **Winner of Best ECE 453 Capstone Project (Fall 2026), University of Wisconsin–Madison**
 
+## Demo
+
+<p align="center">
+  <a href="https://youtu.be/k5-I0bbWyfs">
+    <img src="docs/SmartSlope-thumbnail.jpg" width="70%" alt="Watch the SmartSlope demo on YouTube">
+  </a>
+  <br>
+  <a href="https://youtu.be/k5-I0bbWyfs"><b>▶ Watch the demo on YouTube</b></a>
+</p>
+
 ## Features
 
 - **Dynamic surface control:** three under-mat actuators adjust the slope and contour of the green to simulate uphill, downhill and breaking putts.
